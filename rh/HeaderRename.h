@@ -76,6 +76,14 @@ public:
         }
         return value;
     }
+    static void CollapseSpaces(std::wstring& value) {
+        size_t output = 0;
+        for (const auto c : value) {
+            if (c == L' ' && output && value[output - 1] == L' ') continue;
+            value[output++] = c;
+        }
+        value.resize(output);
+    }
     bool LoadWords(const std::filesystem::path& path) {
         if (!std::filesystem::exists(path)) return false;
         std::ifstream input(path, std::ios::binary);
@@ -91,8 +99,9 @@ public:
             if (!length || line.find('\0') != std::string::npos) throw std::runtime_error("Rule file must contain valid UTF-8 without NUL");
             std::wstring word(length, 0);
             MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, line.data(), static_cast<int>(line.size()), word.data(), length);
-            // 変換後の名前と比較するため、削除語にも同じ文字変換を適用する。
+            // 変換後の名前と比較するため、削除語にも同じ文字変換と空白の集約を適用する。
             word = Trim(ConvertCharacters(word));
+            CollapseSpaces(word);
             if (!word.empty()) words.push_back(word);
         }
         if (!input.eof()) throw std::runtime_error("Cannot read rule file");
@@ -112,16 +121,14 @@ public:
     }
     std::wstring Transform(const std::wstring& source) const {
         auto value = ConvertCharacters(source);
+        CollapseSpaces(value);
         for (const auto& word : delWords) {
+            const auto previousSize = value.size();
             size_t pos = 0;
             while ((pos = value.find(word, pos)) != std::wstring::npos) value.erase(pos, word.size());
+            // 削除で隣り合った空白も集約し、空白を含む後続の削除語と一致させる。
+            if (value.size() != previousSize) CollapseSpaces(value);
         }
-        size_t output = 0;
-        for (const auto c : value) {
-            if (c == L' ' && output && value[output - 1] == L' ') continue;
-            value[output++] = c;
-        }
-        value.resize(output);
         // Removing a word can make a base character and combining mark adjacent.
         return NormalizeNameUnicode(Trim(value));
     }

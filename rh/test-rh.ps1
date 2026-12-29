@@ -146,7 +146,15 @@ try {
     & $runner $p
     Assert ($LASTEXITCODE -eq 0) 'Width rules failed'
     foreach ($i in 1..5) { Assert ([IO.File]::ReadAllText((Join-Path $p "本$i.zip")) -eq "$i") "Width rule $i not applied" }
-    Write-Output 'All 19 cases passed.'
+
+    $p=Case 'space-rules'
+    Rules "[tag]`n-- AA --`n== B  B ==`n"
+    File $p '本1-- AA --.zip' '1'; File $p '本2--  AA   --.zip' '2'; File $p '本3--　 AA　--.zip' '3'
+    File $p '本4-- [tag] AA --.zip' '4'; File $p '本5== B B ==.zip' '5'; File $p '本6== B  B ==.zip' '6'
+    & $runner $p
+    Assert ($LASTEXITCODE -eq 0) 'Space rules failed'
+    foreach ($i in 1..6) { Assert ([IO.File]::ReadAllText((Join-Path $p "本$i.zip")) -eq "$i") "Space rule $i not applied" }
+    Write-Output 'All 20 cases passed.'
 } finally {
     if ([IO.Path]::GetDirectoryName($root) -eq $PSScriptRoot) { Remove-Item -LiteralPath ('\\?\'+$root) -Recurse -Force }
 }
