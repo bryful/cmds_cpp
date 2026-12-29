@@ -37,23 +37,28 @@ int wmain(int argc, wchar_t* argv[]) {
         struct Item { fs::path path; bool directory; bool applyRules; };
         std::vector<Item> items;
         RenameSession session;
+        size_t changed = 0, unchanged = 0, failed = 0;
         for (const auto& entry : fs::directory_iterator(target)) {
             session.AddName(entry.path().filename().wstring());
             const auto attributes = GetFileAttributesW(entry.path().c_str());
-            if (attributes == INVALID_FILE_ATTRIBUTES) throw std::runtime_error("Cannot inspect directory entry");
+            if (attributes == INVALID_FILE_ATTRIBUTES) {
+                const auto error = GetLastError();
+                std::cerr << Utf8ForDisplay(entry.path().wstring()) << ": Cannot inspect directory entry; Windows error " << error << '\n';
+                ++failed;
+                continue;
+            }
             // Links are left untouched; do not follow them to determine their type.
             if (attributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
             const bool directory = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
             items.push_back({entry.path(), directory, directory || Supported(entry.path())});
         }
         std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.path.native() < b.path.native(); });
-        size_t changed = 0, unchanged = 0, failed = 0;
         for (const auto& item : items) {
             try {
                 if (session.Rename(item.path, item.directory, rules, item.applyRules)) ++changed;
                 else ++unchanged;
             } catch (const std::exception& error) {
-                std::cerr << Utf8(item.path.wstring()) << ": " << error.what() << '\n';
+                std::cerr << Utf8ForDisplay(item.path.wstring()) << ": " << error.what() << '\n';
                 ++failed;
             }
         }

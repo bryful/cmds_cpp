@@ -9,6 +9,8 @@ function Assert($condition,$message) { if (!$condition) { throw $message } }
 function Case($name) { $p=Join-Path $root $name; New-Item -ItemType Directory $p | Out-Null; return $p }
 function File($p,$name,$content='keep') { [IO.File]::WriteAllText((Join-Path $p $name),$content) }
 function Rules($text,$bom=$false) { [IO.File]::WriteAllText($rules,$text,[Text.UTF8Encoding]::new($bom)) }
+# Windows PowerShell 5.1では、Stopのまま標準エラーを取り込むと例外になる。
+function RunCaptured($p) { $ErrorActionPreference='Continue'; return (& $runner $p 2>&1 | ForEach-Object {"$_"}) -join "`n" }
 try {
     Rules '(tag)' $true
     $p=Case 'basic'
@@ -113,7 +115,38 @@ try {
     File $p ('e(tag)'+[char]0x301+'.mp4') 'joined'
     & $runner $p
     Assert ($LASTEXITCODE -eq 0 -and [IO.File]::ReadAllText((Join-Path $p ($composed+'.mp4'))) -eq 'joined') 'Rule removal left decomposed Unicode'
-    Write-Output 'All 15 cases passed.'
+
+    $p=Case 'invalid-unicode'
+    File $p ('a'+[char]0xd83d+'.zip') 'broken'; File $p 'Ｚ.zip' 'continue'
+    $output=RunCaptured $p
+    Assert ($LASTEXITCODE -ne 0 -and $output -match 'Renamed: 1, unchanged: 0, failed: 1') 'Invalid Unicode name stopped processing'
+    Assert (Test-Path (Join-Path $p 'Z.zip')) 'Rename did not continue after invalid Unicode name'
+
+    # 末尾ドットの名前は通常のパスでは参照できず、属性取得に失敗する。
+    $p=Case 'inspect-failure'
+    [IO.File]::WriteAllText('\\?\'+(Join-Path $p 'trail.'),'keep'); File $p 'Ａ.zip' 'continue'
+    $output=RunCaptured $p
+    Assert ($LASTEXITCODE -ne 0 -and $output -match 'Renamed: 1, unchanged: 0, failed: 1' -and $output -match 'trail\.: Cannot inspect') 'Inspection failure stopped processing or was not reported'
+    Assert (Test-Path (Join-Path $p 'A.zip')) 'Rename did not continue after inspection failure'
+
+    $p=Case 'long-path'; $long='b'*240+'.zip'
+    [IO.File]::WriteAllText('\\?\'+(Join-Path $p ('(tag)'+$long)),'long'); File $p 'Ａ.zip' 'continue'
+    & $runner $p
+    $code=$LASTEXITCODE
+    Assert (Test-Path (Join-Path $p 'A.zip')) 'Long path stopped processing'
+    # OSの長いパス設定が無効な環境では、項目単位の失敗になることだけを確認する。
+    if ((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem').LongPathsEnabled -eq 1) {
+        Assert ($code -eq 0 -and [IO.File]::ReadAllText('\\?\'+(Join-Path $p $long)) -eq 'long') 'Long path rename failed'
+    } else { Assert ($code -ne 0) 'Long path failure returned success' }
+
+    $p=Case 'width-rules'
+    Rules ("（完全版）`n【広告】`nＡＢ１`n上"+[char]0x301c+"下`nか"+[char]0x3099+"`n")
+    File $p '本1（完全版）.zip' '1'; File $p '【広告】本2.zip' '2'; File $p '本3AB1.zip' '3'
+    File $p ('本4上'+[char]0xff5e+'下.zip') '4'; File $p ('本5'+[char]0x304c+'.zip') '5'
+    & $runner $p
+    Assert ($LASTEXITCODE -eq 0) 'Width rules failed'
+    foreach ($i in 1..5) { Assert ([IO.File]::ReadAllText((Join-Path $p "本$i.zip")) -eq "$i") "Width rule $i not applied" }
+    Write-Output 'All 19 cases passed.'
 } finally {
-    if ([IO.Path]::GetDirectoryName($root) -eq $PSScriptRoot) { Remove-Item -LiteralPath $root -Recurse -Force }
+    if ([IO.Path]::GetDirectoryName($root) -eq $PSScriptRoot) { Remove-Item -LiteralPath ('\\?\'+$root) -Recurse -Force }
 }

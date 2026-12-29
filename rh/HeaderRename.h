@@ -19,6 +19,15 @@ inline std::string Utf8(const std::wstring& value) {
     return result;
 }
 
+// エラー表示用。不正なサロゲートはU+FFFDへ置換し、例外を投げない。
+inline std::string Utf8ForDisplay(const std::wstring& value) {
+    if (value.empty()) return {};
+    const int length = WideCharToMultiByte(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), nullptr, 0, nullptr, nullptr);
+    std::string result(length, 0);
+    WideCharToMultiByte(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), result.data(), length, nullptr, nullptr);
+    return result;
+}
+
 inline std::wstring NormalizePathUnicode(const std::wstring& value) {
     if (value.empty() || std::all_of(value.begin(), value.end(), [](wchar_t c) { return c < 128; })) return value;
     int size = NormalizeString(NormalizationC, value.data(), static_cast<int>(value.size()), nullptr, 0);
@@ -53,6 +62,20 @@ public:
         const auto first = value.find_first_not_of(L" \t\r\n");
         return first == std::wstring::npos ? L"" : value.substr(first, value.find_last_not_of(L" \t\r\n") - first + 1);
     }
+    static std::wstring ConvertCharacters(const std::wstring& source) {
+        auto value = NormalizeNameUnicode(source);
+        for (auto& c : value) {
+            if (c >= L'Ａ' && c <= L'Ｚ') c = L'A' + (c - L'Ａ');
+            else if (c >= L'ａ' && c <= L'ｚ') c = L'a' + (c - L'ａ');
+            else if (c >= L'０' && c <= L'９') c = L'0' + (c - L'０');
+            else if (c == L'　') c = L' ';
+            else if (c == L'（') c = L'(';
+            else if (c == L'）') c = L')';
+            else if (c == L'［' || c == L'【') c = L'[';
+            else if (c == L'］' || c == L'】') c = L']';
+        }
+        return value;
+    }
     bool LoadWords(const std::filesystem::path& path) {
         if (!std::filesystem::exists(path)) return false;
         std::ifstream input(path, std::ios::binary);
@@ -68,7 +91,8 @@ public:
             if (!length || line.find('\0') != std::string::npos) throw std::runtime_error("Rule file must contain valid UTF-8 without NUL");
             std::wstring word(length, 0);
             MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, line.data(), static_cast<int>(line.size()), word.data(), length);
-            word = Trim(word);
+            // 変換後の名前と比較するため、削除語にも同じ文字変換を適用する。
+            word = Trim(ConvertCharacters(word));
             if (!word.empty()) words.push_back(word);
         }
         if (!input.eof()) throw std::runtime_error("Cannot read rule file");
@@ -87,17 +111,7 @@ public:
         if (!ok || !closed) throw std::runtime_error("Cannot write default rule file");
     }
     std::wstring Transform(const std::wstring& source) const {
-        auto value = NormalizeNameUnicode(source);
-        for (auto& c : value) {
-            if (c >= L'Ａ' && c <= L'Ｚ') c = L'A' + (c - L'Ａ');
-            else if (c >= L'ａ' && c <= L'ｚ') c = L'a' + (c - L'ａ');
-            else if (c >= L'０' && c <= L'９') c = L'0' + (c - L'０');
-            else if (c == L'　') c = L' ';
-            else if (c == L'（') c = L'(';
-            else if (c == L'）') c = L')';
-            else if (c == L'［' || c == L'【') c = L'[';
-            else if (c == L'］' || c == L'】') c = L']';
-        }
+        auto value = ConvertCharacters(source);
         for (const auto& word : delWords) {
             size_t pos = 0;
             while ((pos = value.find(word, pos)) != std::wstring::npos) value.erase(pos, word.size());
