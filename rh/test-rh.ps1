@@ -154,7 +154,24 @@ try {
     & $runner $p
     Assert ($LASTEXITCODE -eq 0) 'Space rules failed'
     foreach ($i in 1..6) { Assert ([IO.File]::ReadAllText((Join-Path $p "本$i.zip")) -eq "$i") "Space rule $i not applied" }
-    Write-Output 'All 20 cases passed.'
+
+    $p=Case 'trailing-dot'; Rules '(tag)'
+    File $p 'Vol...zip' 'same'; File $p '(tag)Ｗ...zip' 'dots'
+    & $runner $p
+    Assert ($LASTEXITCODE -eq 0) 'File stem ending with dot rejected'
+    Assert ([IO.File]::ReadAllText((Join-Path $p 'Vol...zip')) -eq 'same') 'Unchanged trailing-dot file changed'
+    Assert ([IO.File]::ReadAllText((Join-Path $p 'W...zip')) -eq 'dots') 'Trailing-dot file not renamed'
+    New-Item -ItemType Directory (Join-Path $p 'Ｄ.(tag)') | Out-Null; File $p '(tag)..zip' 'only dot'
+    $output=RunCaptured $p
+    Assert ($LASTEXITCODE -ne 0 -and $output -match 'Renamed: 0, unchanged: 2, failed: 2') 'Invalid dot names accepted'
+    Assert ((Test-Path (Join-Path $p 'Ｄ.(tag)')) -and (Test-Path (Join-Path $p '(tag)..zip'))) 'Invalid dot names changed'
+
+    $p=Case 'nested-rules'; Rules "[]`na b`n"
+    File $p '本1[[]].zip' '1'; File $p '本2[[[]][]].zip' '2'; File $p '本3a a b b.zip' '3'
+    & $runner $p
+    Assert ($LASTEXITCODE -eq 0) 'Nested rules failed'
+    foreach ($i in 1..3) { Assert ([IO.File]::ReadAllText((Join-Path $p "本$i.zip")) -eq "$i") "Nested rule $i not applied" }
+    Write-Output 'All 22 cases passed.'
 } finally {
     if ([IO.Path]::GetDirectoryName($root) -eq $PSScriptRoot) { Remove-Item -LiteralPath ('\\?\'+$root) -Recurse -Force }
 }

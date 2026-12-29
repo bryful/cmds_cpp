@@ -123,11 +123,14 @@ public:
         auto value = ConvertCharacters(source);
         CollapseSpaces(value);
         for (const auto& word : delWords) {
-            const auto previousSize = value.size();
             size_t pos = 0;
-            while ((pos = value.find(word, pos)) != std::wstring::npos) value.erase(pos, word.size());
-            // 削除で隣り合った空白も集約し、空白を含む後続の削除語と一致させる。
-            if (value.size() != previousSize) CollapseSpaces(value);
+            while ((pos = value.find(word, pos)) != std::wstring::npos) {
+                value.erase(pos, word.size());
+                // 削除で隣り合った空白も集約し、空白を含む削除語と一致させる。
+                if (pos && pos < value.size() && value[pos - 1] == L' ' && value[pos] == L' ') value.erase(pos, 1);
+                // 削除位置の前後がつながって新たにできた削除語も対象にする。
+                pos = pos < word.size() ? 0 : pos - word.size() + 1;
+            }
         }
         // Removing a word can make a base character and combining mark adjacent.
         return NormalizeNameUnicode(Trim(value));
@@ -145,10 +148,11 @@ public:
         const auto name = isDirectory ? original : source.stem().wstring();
         const auto stem = applyRules ? rules.Transform(name) : NormalizeNameUnicode(name);
         const auto extension = isDirectory ? L"" : NormalizeNameUnicode(source.extension().wstring());
-        if (applyRules && (stem.empty() || stem == L"." || stem == L".." || stem.back() == L'.'))
-            throw std::runtime_error("Transformed name is empty or invalid");
         const auto base = stem + extension;
         if (base == original) return false;
+        // 末尾ドットが無効なのはフォルダ名だけ。ファイルは後ろに拡張子が付くため有効。
+        if (applyRules && (stem.empty() || stem == L"." || stem == L".." || (isDirectory && stem.back() == L'.')))
+            throw std::runtime_error("Transformed name is empty or invalid");
         auto& next = nextNumbers[{stem, extension}];
         if (!next) next = 1;
         std::wstring candidate = base;
